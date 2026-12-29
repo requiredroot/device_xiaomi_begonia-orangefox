@@ -152,7 +152,7 @@ TW_USE_FSCRYPT_POLICY := 1
 # erofs + ext4 pairs for every read-only system/vendor partition. EROFS is
 # read-only, so no mkfs/fsck userspace tools are needed in recovery.
 # Recovery
-TARGET_RECOVERY_PIXEL_FORMAT := "RGBX_8888"
+TARGET_RECOVERY_PIXEL_FORMAT := RGBX_8888
 TARGET_RECOVERY_DEVICE_DIRS += $(DEVICE_PATH)
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/recovery/root/system/etc/recovery.fstab
 
