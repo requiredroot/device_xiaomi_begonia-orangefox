@@ -685,6 +685,145 @@ jobs:
             echo "- Do not flash this image to the boot, vendor_boot, or super partition."
           } > "${GITHUB_WORKSPACE}/release_body.md"
 
+      - name: ☁️ Upload artifacts to GoFile
+        run: |
+          set -euo pipefail
+          python3 - "${GITHUB_WORKSPACE}/release_assets" "${GITHUB_WORKSPACE}/release_body.md" <<'PY'
+          import glob
+          import json
+          import os
+          import subprocess
+          import sys
+
+          stage_dir = sys.argv[1]
+          release_body = sys.argv[2]
+
+          files = sorted(glob.glob(os.path.join(stage_dir, "OrangeFox-*")))
+          files += [
+              os.path.join(stage_dir, name)
+              for name in ("SHA256SUMS.txt", "MD5SUMS.txt")
+              if os.path.isfile(os.path.join(stage_dir, name))
+          ]
+          files = [f for f in files if os.path.isfile(f)]
+
+          def curl_upload(path, url, token=None, folder_id=None):
+              cmd = [
+                  "curl", "-fsS", "--retry", "2", "--retry-delay", "5",
+                  "--connect-timeout", "30", "--max-time", "1800",
+                  "-F", f"file=@{path}",
+              ]
+              if token and folder_id:
+                  cmd += ["-F", f"token={token}", "-F", f"folderId={folder_id}"]
+              cmd.append(url)
+              try:
+                  proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1900)
+              except Exception as exc:
+                  return {"status": "error", "error": str(exc)}
+              if proc.returncode != 0:
+                  return {"status": "error", "error": (proc.stderr or "").strip()[-300:]}
+              try:
+                  return json.loads(proc.stdout)
+              except Exception:
+                  return {"status": "error", "error": proc.stdout[:300]}
+
+          def get_servers():
+              try:
+                  proc = subprocess.run(
+                      ["curl", "-fsS", "--max-time", "30", "https://api.gofile.io/servers"],
+                      capture_output=True, text=True, timeout=40,
+                  )
+                  if proc.returncode == 0:
+                      payload = json.loads(proc.stdout)
+                      return [
+                          s.get("name")
+                          for s in payload.get("data", {}).get("servers", [])
+                          if s.get("name")
+                      ]
+              except Exception:
+                  pass
+              return []
+
+          token = None
+          folder_id = None
+          folder_url = None
+          file_links = []
+          servers = None
+
+          for path in files:
+              name = os.path.basename(path)
+              resp = curl_upload(path, "https://upload.gofile.io/uploadfile", token, folder_id)
+              if resp.get("status") != "ok" and token:
+                  # Retry as a fresh guest upload if reusing the guest session failed
+                  resp = curl_upload(path, "https://upload.gofile.io/uploadfile")
+              if resp.get("status") != "ok":
+                  if servers is None:
+                      servers = get_servers()
+                  for server in servers[:3]:
+                      resp = curl_upload(
+                          path,
+                          f"https://{server}.gofile.io/contents/uploadfile",
+                          token,
+                          folder_id,
+                      )
+                      if resp.get("status") == "ok":
+                          break
+              if resp.get("status") != "ok":
+                  print(
+                      f"::warning title=GoFile upload failed::Could not upload {name}: "
+                      f"{resp.get('status')} {str(resp.get('error', resp))[:200]}"
+                  )
+                  file_links.append((name, None))
+                  continue
+
+              data = resp.get("data") or {}
+              if data.get("guestToken"):
+                  token = data["guestToken"]
+              fid = data.get("parentFolder") or data.get("folderId")
+              if fid:
+                  folder_id = fid
+              page = data.get("downloadPage")
+              if not page:
+                  code = data.get("parentFolderCode") or data.get("code")
+                  if code:
+                      page = f"https://gofile.io/d/{code}"
+              if page and not folder_url:
+                  folder_url = page
+              file_links.append((name, page or folder_url))
+              print(f"Uploaded {name} -> {page or folder_url}")
+
+          success = [(name, url) for name, url in file_links if url]
+          lines = ["### ☁️ GoFile mirror", ""]
+          if success and len(success) == len(files) and folder_url:
+              lines.append(f"- **Download all artifacts (single folder):** {folder_url}")
+          elif success:
+              lines.append("| File | GoFile link |")
+              lines.append("| --- | --- |")
+              for name, url in success:
+                  lines.append(f"| `{name}` | {url} |")
+              if folder_url:
+                  lines.append("")
+                  lines.append(f"- Partial upload folder: {folder_url}")
+          else:
+              lines.append("- GoFile upload is unavailable for this run; use the GitHub Release assets below.")
+          lines.append("")
+          section = "\n".join(lines)
+
+          with open(release_body, "a", encoding="utf-8") as fh:
+              fh.write("\n" + section + "\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(release_body, "r", encoding="utf-8") as fh:
+                  body_content = fh.read()
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(body_content + "\n")
+
+          github_env = os.environ.get("GITHUB_ENV")
+          if github_env:
+              with open(github_env, "a", encoding="utf-8") as fh:
+                  fh.write(f"GOFILE_URL={folder_url or ''}\n")
+          PY
+
       - name: 🚀 Publish to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
