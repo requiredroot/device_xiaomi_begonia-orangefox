@@ -1,4 +1,4 @@
-name: 🦊 OrangeFox Recovery - 自动构建与发布
+name: 🦊 OrangeFox Recovery - Automated Build & Release
 
 # Credits:
 # - https://github.com/TeamWin
@@ -7,44 +7,44 @@ name: 🦊 OrangeFox Recovery - 自动构建与发布
 
 on:
   schedule:
-    # UTC 00:00 = 北京时间 每月 1 日 08:00
+    # UTC 00:00 = 08:00 Beijing Time on the 1st of each month
     - cron: '0 0 1 * *'
   workflow_dispatch:
     inputs:
       MANIFEST_BRANCH:
-        description: 'OrangeFox 清单分支'
+        description: 'OrangeFox manifest branch'
         required: true
         default: '16.0'
         type: choice
         options:
           - '16.0'
       ENABLE_WIFI:
-        description: '启用 OrangeFox 实验性 WiFi 分支 (fox_16.0_wifidev，仅 16.0 生效)'
+        description: 'Enable OrangeFox experimental WiFi branch (fox_16.0_wifidev, 16.0 only)'
         required: true
         default: true
         type: boolean
       DEVICE_TREE:
-        description: 'OrangeFox 设备树仓库地址'
+        description: 'OrangeFox device tree repository URL'
         required: true
         default: 'https://github.com/requiredroot/device_xiaomi_begonia-orangefox'
         type: string
       DEVICE_TREE_BRANCH:
-        description: 'OrangeFox 设备树分支'
+        description: 'OrangeFox device tree branch'
         required: true
         default: 'fox_16.0_wifi'
         type: string
       DEVICE_PATH:
-        description: '设备树目标路径 (如 device/xiaomi/begonia)'
+        description: 'Target path for the device tree (e.g. device/xiaomi/begonia)'
         required: true
         default: 'device/xiaomi/begonia'
         type: string
       DEVICE_NAME:
-        description: '设备代号 (如 begonia)'
+        description: 'Device codename (e.g. begonia)'
         required: true
         default: 'begonia'
         type: string
       BUILD_TARGET:
-        description: '选择构建目标（begonia 为 A-only 设备，仅构建 recovery.img）'
+        description: 'Build target (begonia is A-only, so only recovery.img is built)'
         required: true
         default: 'recovery'
         type: choice
@@ -52,8 +52,9 @@ on:
           - recovery
 
 # ==============================================================================
-# 移植到其他机型或仓库时，只需同步修改上方 workflow_dispatch.*.default 与下方 DEFAULT_*，
-# schedule（定时自动构建）会自动沿用这里的默认配置。
+# When porting to another device or repository, only update the
+# workflow_dispatch.*.default values above and DEFAULT_* below; the schedule
+# (monthly automated build) will use these defaults automatically.
 # ==============================================================================
 env:
   DEFAULT_MANIFEST_BRANCH: '16.0'
@@ -65,7 +66,7 @@ env:
   DEFAULT_BUILD_TARGET: 'recovery'
   DEFAULT_OF_MAINTAINER: 'A X'
 
-  # OrangeFox 实验性 WLAN 分支（当 MANIFEST_BRANCH=16.0 且 ENABLE_WIFI=true 时启用）
+  # OrangeFox experimental WLAN branch (enabled when MANIFEST_BRANCH=16.0 and ENABLE_WIFI=true)
   WIFI_RECOVERY_BRANCH: 'fox_16.0_wifidev'
   USE_CCACHE: 'true'
   CCACHE_MAX_SIZE: '2G'
@@ -79,14 +80,14 @@ permissions:
 
 jobs:
   build:
-    name: 🏗️ 构建 OrangeFox Recovery
+    name: 🏗️ Build OrangeFox Recovery
     runs-on: ubuntu-24.04
 
     steps:
-      - name: 🧹 清理构建空间
+      - name: 🧹 Clean up build space
         uses: rokibhasansagar/slimhub_actions@v3
 
-      - name: 🧰 安装构建依赖环境
+      - name: 🧰 Install build dependencies
         id: setup_env
         env:
           IN_MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
@@ -111,10 +112,11 @@ jobs:
             python-is-python3 rsync schedtool squashfs-tools unzip xsltproc zip \
             zlib1g-dev zstd zram-tools ca-certificates
 
-          # Azure / 云主机内核不一定预装 zram 模块，失败不阻塞
+          # The zram kernel module may not be preinstalled on Azure / cloud hosts; non-fatal
           sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)" || true
 
-          # Ubuntu 24.04 兼容旧分支（如 fox_12.1）预编译工具所需的 ncurses5/tinfo5 动态库
+          # Compatibility symlinks for ncurses5/tinfo5 needed by prebuilt tools on
+          # older branches (e.g. fox_12.1) running on Ubuntu 24.04
           for libdir in /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu; do
             [ -d "${libdir}" ] || continue
             if [ -e "${libdir}/libncurses.so.6" ] && [ ! -e "${libdir}/libncurses.so.5" ]; then
@@ -125,14 +127,14 @@ jobs:
             fi
           done
 
-          # 安装 Google repo 工具
+          # Install the Google repo tool
           sudo curl -fsSL "https://storage.googleapis.com/git-repo-downloads/repo" -o /usr/local/bin/repo
           sudo chmod 0755 /usr/local/bin/repo
 
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* || true
 
-          # 统一解析有效构建参数（workflow_dispatch 优先，schedule 回退 DEFAULT_*）
+          # Resolve effective build parameters (workflow_dispatch takes precedence; schedule falls back to DEFAULT_*)
           MANIFEST_BRANCH="${IN_MANIFEST_BRANCH:-${DEFAULT_MANIFEST_BRANCH}}"
           ENABLE_WIFI="${IN_ENABLE_WIFI:-${DEFAULT_ENABLE_WIFI}}"
           DEVICE_TREE="${IN_DEVICE_TREE:-${DEFAULT_DEVICE_TREE}}"
@@ -167,7 +169,7 @@ jobs:
             echo "has_separate_mnt=false" >> "${GITHUB_OUTPUT}"
           fi
 
-      - name: 💾 最大化磁盘可用空间
+      - name: 💾 Maximize available disk space
         if: steps.setup_env.outputs.has_separate_mnt == 'true'
         uses: easimon/maximize-build-space@v9
         with:
@@ -178,22 +180,23 @@ jobs:
           remove-haskell: 'true'
           remove-codeql: 'true'
 
-      - name: 📥 拉取仓库内容
+      - name: 📥 Check out repository
         uses: actions/checkout@v6
         with:
           path: _repo
 
-      - name: ⚙️ 配置 ccache
+      - name: ⚙️ Configure ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ofox-${{ env.MANIFEST_BRANCH }}-${{ env.DEVICE_NAME }}-${{ env.ENABLE_WIFI }}
           max-size: ${{ env.CCACHE_MAX_SIZE }}
           create-symlink: false
 
-      - name: ⚡ 启用并配置 ZRAM
+      - name: ⚡ Enable and configure ZRAM
         run: |
           set -euo pipefail
-          # 停用 systemd-oomd 并保护 GitHub Runner 进程，防止高 swap 压力下误杀 Runner 服务
+          # Disable systemd-oomd and protect GitHub Runner processes so they are not
+          # killed under high swap pressure
           sudo systemctl stop systemd-oomd 2>/dev/null || true
           for pid in $(pgrep -f 'Runner\.(Listener|Worker)' 2>/dev/null || true); do
             echo -900 | sudo tee "/proc/${pid}/oom_score_adj" >/dev/null 2>&1 || true
@@ -238,7 +241,7 @@ jobs:
             fi
             zramctl || true
           else
-            echo "::warning::zram 内核模块不可用，改用 4G 本地 swapfile 兜底"
+            echo "::warning::zram kernel module unavailable; falling back to a 4G local swapfile"
             sudo fallocate -l 4G "${GITHUB_WORKSPACE}/.swapfile_ci" \
               || sudo dd if=/dev/zero of="${GITHUB_WORKSPACE}/.swapfile_ci" bs=1M count=4096 status=none
             sudo chmod 600 "${GITHUB_WORKSPACE}/.swapfile_ci"
@@ -248,7 +251,7 @@ jobs:
           swapon --show
           free -h
 
-      - name: 📜 同步 OrangeFox 源码清单
+      - name: 📜 Sync OrangeFox source manifest
         run: |
           set -euo pipefail
           FOX_DIR="${GITHUB_WORKSPACE}/OrangeFox/fox_${MANIFEST_BRANCH}"
@@ -265,7 +268,7 @@ jobs:
             if [ "${MANIFEST_BRANCH}" = "16.0" ]; then
               WIFI_ACTIVE="true"
             else
-              echo "::warning::ENABLE_WIFI=true 仅对 MANIFEST_BRANCH=16.0 生效；当前分支 ${MANIFEST_BRANCH} 将按标准分支构建"
+              echo "::warning::ENABLE_WIFI=true only applies to MANIFEST_BRANCH=16.0; current branch ${MANIFEST_BRANCH} will build the standard branch"
             fi
           fi
           echo "WIFI_ACTIVE=${WIFI_ACTIVE}" >> "${GITHUB_ENV}"
@@ -300,7 +303,8 @@ jobs:
             RECOVERY_COMMIT_SHORT="$(git -C bootable/recovery rev-parse --short HEAD)"
             FOX_CURRENT_DEV_STR="$(git -C bootable/recovery log -1 --format='%ad (%h)' --date=short)"
 
-            # 释放约 20+ GB 的 .repo 目录前，保留独立的浅克隆 bootable/recovery/.git 供编译版本探测使用
+            # Before deleting the ~20+ GB .repo directory, keep an independent shallow
+            # clone of bootable/recovery/.git so the build version probe can use it
             rm -rf bootable/recovery
             git clone --depth=1 -b "${RECOVERY_BRANCH}" https://gitlab.com/OrangeFox/bootable/Recovery.git bootable/recovery
             if [ "$(git -C bootable/recovery rev-parse HEAD)" != "${RECOVERY_COMMIT}" ]; then
@@ -324,7 +328,7 @@ jobs:
             fi
           fi
 
-          # 清理 .repo 元数据以腾出充足磁盘空间给 AOSP out/
+          # Remove .repo metadata to free ample disk space for the AOSP out/ directory
           rm -rf "${FOX_DIR}/.repo"
           df -h "${FOX_DIR}"
 
@@ -334,7 +338,7 @@ jobs:
             echo "FOX_CURRENT_DEV_STR=${FOX_CURRENT_DEV_STR}"
           } >> "${GITHUB_ENV}"
 
-      - name: 📥 克隆设备树源码
+      - name: 📥 Clone device tree
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -372,7 +376,7 @@ jobs:
             echo "DEVICE_COMMIT_MSG=${DEVICE_COMMIT_MSG}"
           } >> "${GITHUB_ENV}"
 
-      - name: 🔨 编译 OrangeFox Recovery
+      - name: 🔨 Build OrangeFox Recovery
         run: |
           set -euo pipefail
           cd "${FOX_DIR}"
@@ -407,7 +411,8 @@ jobs:
           }
           trap cleanup_build EXIT
 
-          # 释放 repo sync 阶段占用的页缓存，并动态追加最多 20G NVMe swap 缓解 soong_build 峰值内存
+          # Drop page cache accumulated during repo sync and dynamically add up to
+          # 20G NVMe swap to ease soong_build peak memory usage
           sync || true
           echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
 
@@ -430,7 +435,7 @@ jobs:
               sudo swapon -p 100 "${BUILD_SWAPFILE}"
             fi
           else
-            echo "::warning::可用磁盘空间仅 ${avail_gb}G，跳过追加构建 swapfile"
+            echo "::warning::Only ${avail_gb}G of free disk space available; skipping extra build swapfile"
           fi
           swapon --show || true
           free -h || true
@@ -444,7 +449,8 @@ jobs:
           export _JAVA_OPTIONS="-Xmx4g"
           echo "Build memory limits: GOGC=${GOGC} GOMEMLIMIT=${GOMEMLIMIT} _JAVA_OPTIONS=${_JAVA_OPTIONS}"
 
-          # soong_ui 默认通过 env -i 启动 soong_build，会剥离宿主环境变量，因此显式透传 GOMEMLIMIT/GOGC
+          # soong_ui starts soong_build via env -i by default, which strips host
+          # environment variables, so explicitly forward GOMEMLIMIT/GOGC
           if [ -f build/soong/ui/build/soong.go ]; then
             python3 - <<'PY'
           p = "build/soong/ui/build/soong.go"
@@ -477,7 +483,7 @@ jobs:
             fi
           fi
 
-          # 从设备树自动探测 PRODUCT_NAME（兼容 twrp_xxx / fox_xxx / omni_xxx）
+          # Auto-detect PRODUCT_NAME from the device tree (supports twrp_xxx / fox_xxx / omni_xxx)
           PRODUCT_NAME=""
           if [ -f "${DEVICE_PATH}/AndroidProducts.mk" ]; then
             for mk in $(grep -Eo '[A-Za-z0-9_./-]+\.mk' "${DEVICE_PATH}/AndroidProducts.mk" | sed 's|^\./||' || true); do
@@ -551,11 +557,11 @@ jobs:
             "${BUILD_CMD}" -j"${JOBS}" adbd "${BUILD_TARGET}image"
           fi
 
-      - name: 📊 查看 ccache 命中统计
+      - name: 📊 Show ccache statistics
         if: always() && env.USE_CCACHE == 'true'
         run: ccache -sv || true
 
-      - name: 🏷️ 生成发布元信息
+      - name: 🏷️ Generate release metadata
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -605,7 +611,7 @@ jobs:
             echo "RELEASE_TITLE=${RELEASE_TITLE}"
           } >> "${GITHUB_ENV}"
 
-      - name: 📦 规范化输出文件名
+      - name: 📦 Normalize output filenames
         run: |
           set -euo pipefail
           STAGE_DIR="${GITHUB_WORKSPACE}/release_assets"
@@ -645,21 +651,21 @@ jobs:
           {
             echo "## 🦊 OrangeFox Recovery Automated Build"
             echo ""
-            echo "| 项目 | 值 |"
+            echo "| Item | Value |"
             echo "| --- | --- |"
-            echo "| **设备代号** | \`${DEVICE_NAME}\` (\`${DEVICE_PATH}\`) |"
-            echo "| **OrangeFox 版本** | \`${FOX_VERSION}\` |"
-            echo "| **源码清单分支** | \`fox_${MANIFEST_BRANCH}\` |"
-            echo "| **Recovery 分支** | \`${RECOVERY_BRANCH}\` (\`${RECOVERY_COMMIT_SHORT}\`) |"
-            echo "| **WiFi 模式** | \`${WIFI_LABEL}\` |"
-            echo "| **构建目标 / Lunch** | \`${BUILD_TARGET}image\` (\`${LUNCH_COMBO}\`) |"
-            echo "| **设备树** | ${DEVICE_TREE} (分支 \`${DEVICE_TREE_BRANCH}\`, 提交 \`${DEVICE_COMMIT_SHORT}\`: ${DEVICE_COMMIT_MSG}) |"
-            echo "| **维护者** | \`${OF_MAINTAINER}\` |"
-            echo "| **构建时间** | ${BUILD_TIME} |"
+            echo "| **Device codename** | \`${DEVICE_NAME}\` (\`${DEVICE_PATH}\`) |"
+            echo "| **OrangeFox version** | \`${FOX_VERSION}\` |"
+            echo "| **Manifest branch** | \`fox_${MANIFEST_BRANCH}\` |"
+            echo "| **Recovery branch** | \`${RECOVERY_BRANCH}\` (\`${RECOVERY_COMMIT_SHORT}\`) |"
+            echo "| **WiFi mode** | \`${WIFI_LABEL}\` |"
+            echo "| **Build target / Lunch** | \`${BUILD_TARGET}image\` (\`${LUNCH_COMBO}\`) |"
+            echo "| **Device tree** | ${DEVICE_TREE} (branch \`${DEVICE_TREE_BRANCH}\`, commit \`${DEVICE_COMMIT_SHORT}\`: ${DEVICE_COMMIT_MSG}) |"
+            echo "| **Maintainer** | \`${OF_MAINTAINER}\` |"
+            echo "| **Build time** | ${BUILD_TIME} |"
             echo ""
-            echo "### 📦 构建产物与校验"
+            echo "### 📦 Build artifacts and checksums"
             echo ""
-            echo "| 文件 | 大小 | SHA-256 |"
+            echo "| File | Size | SHA-256 |"
             echo "| --- | --- | --- |"
             for f in "${STAGE_DIR}"/OrangeFox-*; do
               [ -f "${f}" ] || continue
@@ -669,17 +675,17 @@ jobs:
               echo "| \`${fn}\` | ${sz} | \`${sha}\` |"
             done
             echo ""
-            echo "### ⚡ 刷入参考"
+            echo "### ⚡ Flashing reference"
             echo '```bash'
-            echo "# begonia 为 A-only（非 A/B）设备，Recovery 位于独立 recovery 分区，无 vendor_boot。"
-            echo "# 刷入 recovery 分区："
+            echo "# begonia is an A-only (non-A/B) device; recovery lives in a dedicated recovery partition with no vendor_boot."
+            echo "# Flash to the recovery partition:"
             echo "fastboot flash recovery ${STEM}.img"
             echo '```'
-            echo "- 已有自定义 Recovery 时，也可直接在 Recovery 内刷入 \`${STEM}.zip\`。"
-            echo "- 请勿将本镜像刷入 boot、vendor_boot 或 super 分区。"
+            echo "- If you already have a custom recovery, you can also flash \`${STEM}.zip\` directly from recovery."
+            echo "- Do not flash this image to the boot, vendor_boot, or super partition."
           } > "${GITHUB_WORKSPACE}/release_body.md"
 
-      - name: 🚀 发布至 GitHub Releases
+      - name: 🚀 Publish to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
