@@ -1,0 +1,237 @@
+# OrangeFox R12.0 Recovery for Redmi Note 8 Pro (`begonia`)
+
+Device tree for building **OrangeFox Recovery R12.0** for the Xiaomi Redmi
+Note 8 Pro (codenamed **begonia**, MediaTek Helio G90T / MT6785) on
+**Android 16 (`fox_16.0`)** with the **official OrangeFox WLAN stack**
+(`fox_16.0_wifidev`, `OF_ENABLE_WLAN := 1`) and the full OrangeFox Wi-Fi UI.
+
+| Basic                   | Spec Sheet                                              |
+| -----------------------:|:--------------------------------------------------------|
+| CPU                     | Octa-core Helio G90T (MT6785)                           |
+| GPU                     | Mali-G76 MC4                                            |
+| Memory                  | 6/8 GB RAM                                              |
+| Storage                 | 64/128/256 GB                                           |
+| Shipped Android Version | 9.0                                                     |
+| Display                 | 1080 x 2340 pixels, 19.5:9 ratio                        |
+
+## Status
+
+- Target: OrangeFox R12.0, Android 16 manifest (`fox_16.0`), recovery-only
+  (A-only device, no A/B slots, no `vendor_boot`).
+- Wi-Fi: official OrangeFox `bootable/Recovery` WLAN code from the
+  `fox_16.0_wifidev` branch, enabled by `OF_ENABLE_WLAN := 1` in
+  `fox_begonia.mk`. This provides the stock OrangeFox WLAN page, status-bar
+  icon and saved-network UI. There is no custom shell-script Wi-Fi, no
+  FoxWeb/Links2/browser workaround and no `curl` dependency.
+- Mount isolation: the Wi-Fi helpers and supplicant run in private mount
+  namespaces. Wi-Fi never mounts or modifies `/system`, `/vendor`, `/product`,
+  `/system_ext`, `/odm` or `/data` in recovery's main namespace.
+- Kernel: prebuilt MT6785 4.14 `Image.gz` with MediaTek CONSYS/WMT/WLAN
+  drivers built in, plus prebuilt DTB and DTBO.
+- Partition layout: one recovery image for both non-dynamic (physical
+  `system`/`vendor`) and dynamic (`super`/logical) begonia layouts; see
+  `recovery/root/system/etc/recovery.fstab`.
+
+### Not yet validated on hardware
+
+This tree is built in CI; the following still need a physical begonia tester:
+
+- Actual WMT firmware load, `wlan0` creation, scan/association/DHCP and the
+  official OrangeFox Wi-Fi UI on Android 16.
+- Runtime behaviour of the private mount namespaces on the device.
+- Decryption/FBE on Android 16. **No vold patch or `additional.fstab`
+  override is included in this tree.** The recovery fstab has a modern FBE v2
+  fallback and TWRP prefers the installed ROM's vendor fstab, but legacy FBE
+  v1/v2 and dynamic/non-dynamic ROM decryption with Android 16 vold remain
+  unresolved and must be validated on-device.
+
+## Branches
+
+| Branch | Notes |
+| --- | --- |
+| `fox_16.0_wifi` | Active branch. Android 16 `fox_16.0` + official WLAN (`fox_16.0_wifidev`). |
+
+The old Android 12 based branches (`twrp-12.1`, `unified`, `wifi-browser`,
+`foxwifi`/FoxWeb/Links2/`foxadb` and bundled `curl`/CA files) are retired.
+
+## Self-contained WLAN design
+
+Everything Wi-Fi needs is packed into the recovery ramdisk:
+
+- `/system/bin/wmt_loader`, `/system/bin/wmt_launcher`,
+  `/system/bin/wlan_assistant` — MediaTek WMT/WLAN userspace binaries from
+  the WuXing90 begonia device/vendor trees.
+- `/system/etc/firmware/` — the begonia WMT/Wi-Fi firmware set
+  (`WMT_SOC.cfg`, `WMT.cfg` copy, `WIFI_RAM_CODE_soc1_0_2a_1.bin`,
+  `soc1_0_*_2a_1_hdr.bin`, `wifi.cfg`, `txpowerctrl.cfg`, `BT_FW.cfg`,
+  `fm_cust.cfg`). `/vendor/firmware` is a symlink to
+  `/system/etc/firmware`, so the exact path `/vendor/firmware/` resolves
+  inside the ramdisk after the ROM vendor mount is detached.
+- `/system/etc/wifi/wpa_supplicant.conf` and
+  `/vendor/etc/wifi/wpa_supplicant.conf` — identical configs using
+  `ctrl_interface=/tmp/recovery/sockets`, `ctrl_interface_group=wifi`,
+  `ap_scan=1`, `pmf=1`, `sae_pwe=2`, `p2p_disabled=1`.
+- `wpa_supplicant`/`wpa_cli`/`dhcpdbg` and their libraries are supplied by
+  the official OrangeFox WLAN block from `fox_16.0_wifidev`, built from
+  AOSP 16 `external/wpa_supplicant_8` and `system/core/libnetutils`.
+
+### Mount/namespace isolation
+
+`init.recovery.wifi.rc` starts `wpa_supplicant`, `wmt-launcher` and
+`wlan-assistant` with `namespace mnt` (root user, no `capabilities` line so
+init's full capability set is retained):
+
+1. `wifi-ns.sh::wifi_ns_setup` makes `/` recursively private
+   (`/sbin/busybox mount --make-rprivate /`, with a Toybox fallback) and
+   verifies in `/proc/self/mountinfo` that no `shared:`/`master:` propagation
+   remains. It fails closed.
+2. Any mount at or under `/vendor`, `/vendor_dlkm`, `/system`, `/system_ext`,
+   `/product`, `/odm`, `/odm_dlkm` is lazily detached deepest-first in that
+   private namespace (boundary matched, so `/system_root` is untouched).
+   It fails closed if a mount cannot be detached or survives.
+3. A private tmpfs is mounted on `/data` in that namespace and verified in
+   `/proc/mounts` before any Wi-Fi directory is created. A skeleton of
+   `misc/wifi` and `vendor/wifi`/`nvramwifi`/`macwifi` directories is
+   created there with `root:wifi` (`0:1010`) sockets directories.
+4. `nvdata` is optionally mounted **read-only** at `/mnt/vendor/nvdata` for
+   `wlan_assistant` calibration; missing/failed `nvdata` only logs a warning.
+5. `/tmp/recovery` and `/tmp/recovery/sockets` are re-created as
+   `root:wifi` mode `0770` before supplicant exec and by the `wpa_cli`
+   wrapper, because AOSP 16 `wpa_supplicant`/`wpa_cli` drop to uid/gid 1010
+   after startup while recovery init uses `umask(077)`.
+
+Bring-up in `wifi-start.sh` (service `wpa_supplicant`):
+
+- Runs `wmt_loader` (up to 3 attempts, 30 s timeout each) until
+  `vendor.connsys.driver.ready=yes`.
+- Starts `wmt-launcher` (`wmt_launcher -p /vendor/firmware/ -o 1`) and
+  `wlan-assistant` as separate init services in their own private mount
+  namespaces.
+- Powers on Wi-Fi by writing `1` to `/dev/wmtWifi`, waits for `wlan0`
+  (restarting `wlan-assistant` once if needed), brings `wlan0` up and then
+  `exec`s `/system/bin/wpa_supplicant -Dnl80211 -i wlan0 -O/tmp/recovery/sockets -c /system/etc/wifi/wpa_supplicant.conf`.
+- Re-enabling Wi-Fi after a stop uses a fast path when `/tmp/recovery/.wmt-ready`
+  and `/sys/class/net/wlan0` still exist.
+
+The `wpa_cli` wrapper (`begonia-wpa-cli.sh`, installed as
+`/system/bin/wpa_cli` with the real binary at `wpa_cli.real`) waits for the
+control socket while bring-up is active and injects `-s /tmp/recovery/sockets`
+so the unprivileged client socket is created in a wifi-writable directory.
+The `dhcptool` wrapper (`begonia-dhcptool.sh`) runs `dhcpdbg` and exports
+`net.<iface>.ipaddress`, `.gateway`, `.dns1` and writes `/etc/resolv.conf`.
+Recovery's `/etc` is a symlink to `/system/etc`; if a real ROM `/system`
+mount is read-only, the `/etc/resolv.conf` write fails as a local warning
+while the `net.*` properties are still set.
+
+### Logs for Wi-Fi debugging
+
+On the device (recovery terminal or `adb shell`):
+
+```sh
+cat /tmp/wifi-start.log
+cat /tmp/wifi-wmt_launcher.log
+cat /tmp/wifi-wlan_assistant.log
+cat /tmp/recovery/wmt-loader.log
+cat /tmp/dhcptool.log
+getprop | grep -Ei 'connsys|wmt|wlan|net\.wlan'
+getprop init.svc.wpa_supplicant
+getprop init.svc.wmt-launcher
+getprop init.svc.wlan-assistant
+ifconfig wlan0
+cat /proc/net/route
+dmesg | tail -n 200
+logcat -d -v brief | tail -n 300
+```
+
+## Building in GitHub Actions
+
+The workflow is `.github/workflows/build_orangefox.yml` in this repository. It
+runs monthly (`schedule`) and can be triggered manually with
+`workflow_dispatch`. Defaults target `fox_16.0` + official WLAN, device tree
+`requiredroot/device_xiaomi_begonia-orangefox` branch `fox_16.0_wifi`,
+device path `device/xiaomi/begonia`, `BUILD_TARGET=recovery`.
+
+The workflow:
+
+1. Syncs the OrangeFox `fox_16.0` manifest and applies the local manifest
+   `fox_16.0_wifi.xml`, which extends `bootable/Recovery` at
+   `bootable/recovery` to the `fox_16.0_wifidev` branch.
+2. Reuses the checked-out device repository when the requested device tree
+   URL/branch matches the workflow run, and clones it otherwise.
+3. Builds `recoveryimage` with `OF_ENABLE_WLAN=1`.
+4. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
+   named `begonia-16.0-wifi-<date>` (or `-<run_number>` on collisions).
+
+## Manual build
+
+```sh
+mkdir -p orangefox && cd orangefox
+repo init --depth=1 -u https://gitlab.com/OrangeFox/Manifest.git -b fox_16.0
+mkdir -p .repo/local_manifests
+cp /path/to/begonia/fox_16.0_wifi.xml .repo/local_manifests/
+repo sync -c --no-clone-bundle --no-tags -j"$(nproc --all)"
+rm -rf .repo
+
+git clone -b fox_16.0_wifi \
+    https://github.com/requiredroot/device_xiaomi_begonia-orangefox.git \
+    device/xiaomi/begonia
+
+export ALLOW_MISSING_DEPENDENCIES=true
+# Export before envsetup.sh so vendorsetup.sh enables the BusyBox binary
+# (wifi-ns.sh needs /sbin/busybox for private mounts and lazy umount).
+export FOX_BUILD_DEVICE=begonia
+source build/envsetup.sh
+lunch twrp_begonia-bp2a-eng    # or another combo offered by `lunch`
+mka recoveryimage -j"$(nproc --all)"
+```
+
+The CI workflow tries the Android 16 lunch suffixes `bp2a-eng`, `bp3a-eng`,
+`bp4a-eng`, `bp1a-eng`, `trunk_staging-eng` and `eng` automatically; use the
+same suffix locally that `lunch` offers. The device tree expects
+`fox_16.0_wifi.xml` to have switched `bootable/recovery` to
+`fox_16.0_wifidev`; `OF_USE_LZMA_COMPRESSION` must stay disabled because the
+prebuilt kernel only has gzip initramfs decompression support.
+
+Outputs are under `out/target/product/begonia/` (for example
+`OrangeFox-R12.0-Unofficial-begonia.img`, `OrangeFox-R12.0-Unofficial-begonia.zip`
+and `recovery.img`).
+
+## Flashing and testing
+
+```sh
+fastboot flash recovery OrangeFox-R12.0-Unofficial-begonia.img
+```
+
+- begonia is A-only: recovery lives in its own `recovery` partition. Do
+  **not** flash this image to `boot`, `vendor_boot` or `super`.
+- Alternatively flash the OrangeFox `.zip` from an existing custom recovery.
+- Boot to recovery (Volume Up + Power, or `adb reboot recovery` from a
+  running system). Enable Wi-Fi from the OrangeFox WLAN page; the status-bar
+  icon, network list, connect/DHCP flow and saved networks are the stock
+  OrangeFox `fox_16.0_wifidev` implementation.
+- After testing, capture the logs listed above before rebooting so any WLAN
+  bring-up issue can be diagnosed.
+
+## Known limitations
+
+- The WLAN hardware flow (WMT loader/launcher, `/dev/wmtWifi`, `wlan0`,
+  nl80211, firmware compatibility) and the network namespace logic have not
+  yet been exercised on a real begonia.
+- The prebuilt kernel is inherited from the existing begonia tree. If the
+  Android 16 `wpa_supplicant`/nl80211 or WuXing90 WMT binaries are
+  incompatible with it, a matching newer kernel/firmware set will be needed.
+- Decryption on dynamic and non-dynamic ROMs with FBE v1/v2 is unresolved on
+  Android 16 (no vold patch or additional.fstab override is shipped); see
+  `BoardConfig.mk`, `fox_begonia.mk` and `recovery.fstab` comments.
+- `/etc/resolv.conf` cannot be written if `/system` is mounted read-only on
+  the real system partition; `net.*` DNS properties still work.
+- `external/curl` is not shipped, so `cacert.pem`/`CURL_CA_BUNDLE` are not
+  included; OrangeFox's updater falls back to its BusyBox `wget` path.
+
+## Credits
+
+- OrangeFox Recovery Project and Team Win Recovery Project.
+- WuXing90 begonia device/vendor trees and MediaTek WMT/WLAN blobs and
+  firmware (SaiKrishna1504 as fallback device source).
+- The OrangeFox `fox_16.0_wifidev` WLAN stack and the AOSP 16
+  `wpa_supplicant_8` / `libnetutils` sources.

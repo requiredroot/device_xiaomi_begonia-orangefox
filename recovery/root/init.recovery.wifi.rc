@@ -1,0 +1,48 @@
+# OrangeFox official WLAN stack for Xiaomi Redmi Note 8 Pro (begonia, MT6785).
+#
+# The prebuilt kernel has the MediaTek CONSYS/WMT/WLAN drivers built in.
+# These services provide the self-contained userspace side from the recovery
+# ramdisk. Each service that runs bring-up helpers uses `namespace mnt`, so
+# its system/vendor mounts and its private /data tmpfs never touch recovery's
+# main mount namespace.
+
+# OrangeFox's Wlan::StartInitSupplicantService() sets this property and waits
+# for the service named wpa_supplicant to be running.
+on property:sys.fox.wlan.up=1
+    start wpa_supplicant
+    setprop sys.fox.wlan.up 0
+
+# Reports "running" immediately while wifi-start.sh brings up WMT and then
+# execs the real wpa_supplicant process. oneshot means ctl.stop stops it and
+# does not auto-restart it on exit.
+service wpa_supplicant /system/bin/sh /system/bin/wifi-start.sh
+    class late_start
+    user root
+    group root system radio wifi net_raw net_admin
+    namespace mnt
+    disabled
+    oneshot
+    setenv LD_LIBRARY_PATH /system/lib64
+    seclabel u:r:recovery:s0
+
+# Started on demand by wifi-start.sh via `setprop ctl.start wmt-launcher`.
+service wmt-launcher /system/bin/sh /system/bin/wifi-env.sh /system/bin/wmt_launcher -p /vendor/firmware/ -o 1
+    class late_start
+    user root
+    group root system radio wifi net_raw net_admin
+    namespace mnt
+    disabled
+    oneshot
+    setenv LD_LIBRARY_PATH /system/lib64
+    seclabel u:r:recovery:s0
+
+# Started on demand by wifi-start.sh via `setprop ctl.start wlan-assistant`.
+service wlan-assistant /system/bin/sh /system/bin/wifi-env.sh /system/bin/wlan_assistant
+    class late_start
+    user root
+    group root system radio wifi net_raw net_admin
+    namespace mnt
+    disabled
+    oneshot
+    setenv LD_LIBRARY_PATH /system/lib64
+    seclabel u:r:recovery:s0

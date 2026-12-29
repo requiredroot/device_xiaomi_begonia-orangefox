@@ -1,0 +1,23 @@
+# This device tree is edited on Windows and built on Linux (repo + mka).
+# Normalise every text file to LF so a Windows checkout never lands CRLF
+# in the .mk/.rc/.fstab/.flags/.sh files that the Linux build consumes.
+* text=auto eol=lf
+
+# Binary payloads must never be converted (belt and braces on top of text=auto).
+*.bin   binary
+*.so    binary
+*.img   binary
+*.ko    binary
+*.apk   binary
+*.png   binary
+*.ta    binary
+
+# Kernel/DTBO/DTB payloads and the MediaTek WLAN firmware/config files.
+prebuilt/** binary
+recovery/root/system/etc/firmware/** binary
+
+# Extensionless WLAN/WMT executables and recovery vendor binaries.
+recovery/root/system/bin/wmt_loader binary
+recovery/root/system/bin/wmt_launcher binary
+recovery/root/system/bin/wlan_assistant binary
+recovery/root/vendor/bin/** binary
