@@ -398,6 +398,27 @@ jobs:
           echo "--- vold FBE v1/v2 patch ---"
           grep -n 'using installed ROM fstab\|installed /data policy is v\|Trying %s wrappedkey\|prepare_dir("/data/misc"' "${FSCRYPT}"
 
+      - name: 🧭 Patch recovery vendor fstab discovery
+        run: |
+          set -euo pipefail
+          cd "${FOX_DIR}"
+          RECOVERY_FUNCS="bootable/recovery/twrp-functions.cpp"
+          SCRIPT="${GITHUB_WORKSPACE}/_repo/scripts/patch_recovery_fstab_lookup.py"
+          if [ ! -f "${RECOVERY_FUNCS}" ]; then
+            echo "::error::${RECOVERY_FUNCS} is missing; cannot patch vendor fstab lookup"
+            exit 1
+          fi
+          test -f "${SCRIPT}"
+          python3 "${SCRIPT}" "${RECOVERY_FUNCS}"
+
+          # Fail the build if the recovery fstab-lookup fallback is missing.
+          grep -q 'FstabHasDataEntry' "${RECOVERY_FUNCS}"
+          grep -q 'scanned fallback' "${RECOVERY_FUNCS}"
+          grep -q 'ro.mediatek.platform' "${RECOVERY_FUNCS}"
+          grep -q 'matched %s=%s' "${RECOVERY_FUNCS}"
+          echo "--- recovery fstab lookup patch ---"
+          grep -n 'matched %s=%s\|scanned fallback\|no matching fstab found' "${RECOVERY_FUNCS}"
+
       - name: 🌙 Set OrangeFox Dark theme as default
         run: |
           set -euo pipefail

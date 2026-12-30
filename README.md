@@ -41,7 +41,11 @@ This tree is built in CI; the following still need a physical begonia tester:
 - Runtime behaviour of the private mount namespaces on the device.
 - Decryption/FBE on Android 16 with real encrypted data. The build includes
   the vold FBE v1/v2 patches (see [Decryption](#decryption-fbe-v1-and-v2)),
-  but password/keymaster unlock still needs a physical tester.
+  but password/keymaster unlock still needs a physical tester. A physical
+  report on the 20261230 build found that recovery never loaded the ROM's
+  FBE v1 `/vendor/etc/fstab.mt6785` and logged `Unable to parse vendor
+  fstab`; the `GetFstabPath()` fallback patch above addresses that lookup,
+  but a fresh physical unlock test is required.
 
 ## Branches
 
@@ -159,8 +163,13 @@ The workflow:
 3. Applies `scripts/patch_vold_dynamic_fbe.py` to `system/vold/FsCrypt.cpp`
    so recovery vold supports runtime FBE v1/v2 decryption and creates the
    missing `/data/misc/vold` parents in recovery.
-4. Builds `recoveryimage` with `OF_ENABLE_WLAN=1`.
-5. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
+4. Applies `scripts/patch_recovery_fstab_lookup.py` to
+   `bootable/recovery/twrp-functions.cpp` so recovery finds the installed
+   ROM's `/vendor/etc/fstab.<hardware>` even when `androidboot.hardware` and
+   the `ro.boot.*` properties are absent (begonia exposes `ro.hardware=mt6785`
+   and `ro.mediatek.platform=MT6785` instead).
+5. Builds `recoveryimage` with `OF_ENABLE_WLAN=1`.
+6. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
    named `begonia-16.0-wifi-<date>` (or `-<run_number>` on collisions).
 
 ## Manual build
@@ -221,7 +230,12 @@ The recovery no longer relies on one hard-coded FBE generation:
    and `/metadata` and copies it to `/etc/additional.fstab`. That ROM-side
    fstab is the authoritative source for the policy version, metadata
    encryption, key directory and wrapped-key flags; the lines in
-   `recovery.fstab` are only a fallback.
+   `recovery.fstab` are only a fallback. Because recovery on begonia has no
+   `androidboot.hardware`/`ro.boot.*` bootconfig, the workflow patches
+   `GetFstabPath()` to also try `ro.hardware`, `ro.mediatek.platform` and
+   other normal properties, then scan `/odm/etc`, `/vendor/etc`, `/system/etc`
+   and `/` for an `fstab.*` containing a `/data` entry. The earlier 20261230
+   build missed this fallback and logged `Unable to parse vendor fstab`.
 2. The build workflow patches `system/vold/FsCrypt.cpp` via
    `scripts/patch_vold_dynamic_fbe.py`:
    - vold reads `/etc/additional.fstab` for the `/data` file encryption
