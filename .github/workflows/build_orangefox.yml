@@ -896,3 +896,39 @@ jobs:
           prerelease: false
           files: |
             ${{ github.workspace }}/release_assets/*
+
+      - name: 📣 Notify Telegram
+        if: success()
+        continue-on-error: true
+        env:
+          TG_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GOFILE_URL: ${{ env.GOFILE_URL }}
+          TREE_BRANCH: ${{ env.DEVICE_TREE_BRANCH }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TG_TOKEN:-}" ] || [ -z "${TG_CHAT:-}" ]; then
+            echo "::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not configured; skipping Telegram notification"
+            exit 0
+          fi
+          ZIP="$(find "${GITHUB_WORKSPACE}/release_assets" -maxdepth 1 -type f -name 'OrangeFox-*.zip' ! -name '*_lite.zip' | head -n 1 || true)"
+          if [ -z "${ZIP}" ] || [ ! -f "${ZIP}" ]; then
+            echo "::warning::No staged OrangeFox installer ZIP found; skipping Telegram notification"
+            exit 0
+          fi
+          ZIP_SHA="$(sha256sum "${ZIP}" | awk '{print $1}')"
+          ZIP_SIZE="$(stat -c%s "${ZIP}")"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          TEXT=$(printf 'OrangeFox official installer ZIP - begonia (recovery.img + sdcard/Fox tools)\nBranch: %s\nZIP SHA256: %s\nGofile: %s\nRun: %s\nZIP size: %s bytes' \
+            "${TREE_BRANCH}" "${ZIP_SHA}" "${GOFILE_URL:-n/a}" "${RUN_URL}" "${ZIP_SIZE}")
+          rm -f /tmp/tg.json
+          curl -sS -o /tmp/tg.json \
+            --data-urlencode "chat_id=${TG_CHAT}" \
+            --data-urlencode "text=${TEXT}" \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" || true
+          if python3 -c 'import json,sys; sys.exit(0 if json.load(open("/tmp/tg.json")).get("ok") is True else 1)' 2>/dev/null; then
+            echo "Telegram: build completion notification sent"
+          else
+            echo "::warning::Telegram notification failed"
+            cat /tmp/tg.json 2>/dev/null || true
+          fi
