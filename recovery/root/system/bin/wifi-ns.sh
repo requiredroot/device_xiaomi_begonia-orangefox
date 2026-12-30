@@ -58,23 +58,26 @@ wifi_verify_tools() {
     return 0
 }
 
-# Give a socket directory to root:wifi (wifi is uid/gid 1010).  Numeric
-# ownership is preferred; if toybox cannot parse it, try the generated
-# android_ids name and finally chgrp as a last resort.  Every failure is
-# fatal so we never start wpa_supplicant against an unusable socket dir.
+# Give a socket directory to wifi:wifi (uid/gid 1010).  AOSP 16 wpa_supplicant
+# drops to uid 1010 with only CAP_NET_ADMIN|CAP_NET_RAW and lchown()s its
+# control directory/socket; that fails with EPERM unless the directory is
+# already owned by uid 1010.  Numeric ownership is preferred; if toybox cannot
+# parse it, try the generated android_ids name and finally chgrp as a last
+# resort.  Every failure is fatal so we never start wpa_supplicant against an
+# unusable socket dir.
 wifi_chown_wifi_dir() {
     _wifi_dir="$1"
-    if /system/bin/chown 0:1010 "${_wifi_dir}" >/dev/null 2>&1; then
+    if /system/bin/chown 1010:1010 "${_wifi_dir}" >/dev/null 2>&1; then
         return 0
     fi
-    if /system/bin/chown 0:wifi "${_wifi_dir}" >/dev/null 2>&1; then
+    if /system/bin/chown wifi:wifi "${_wifi_dir}" >/dev/null 2>&1; then
         return 0
     fi
-    if /system/bin/chown 0:0 "${_wifi_dir}" >/dev/null 2>&1 && \
+    if /system/bin/chown 1010:0 "${_wifi_dir}" >/dev/null 2>&1 && \
        /system/bin/chgrp wifi "${_wifi_dir}" >/dev/null 2>&1; then
         return 0
     fi
-    echo "wifi-ns: failed to set root:wifi ownership on ${_wifi_dir}" >&2
+    echo "wifi-ns: failed to set wifi:wifi ownership on ${_wifi_dir}" >&2
     return 1
 }
 

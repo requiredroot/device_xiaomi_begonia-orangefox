@@ -96,6 +96,12 @@ BOARD_SUPER_PARTITION_GROUPS := xiaomi_dynamic_partitions
 BOARD_XIAOMI_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_SIZE) - 4194304 )
 BOARD_XIAOMI_DYNAMIC_PARTITIONS_PARTITION_LIST := odm product system system_ext vendor
 
+# begonia is A-only: it has no A/B slots, even though dynamic partitions are
+# enabled for the retrofitted super layout above.  Keep AB_OTA_UPDATER false
+# explicitly so recovery emits ro.build.ab_update=false and OrangeFox does not
+# advertise or expose slot controls.
+AB_OTA_UPDATER := false
+
 # Kernel
 BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,64N2 androidboot.selinux=permissive androidboot.usbconfigfs=true androidboot.init_fatal_reboot_target=bootloader
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image.gz

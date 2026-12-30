@@ -37,8 +37,16 @@ Note 8 Pro (codenamed **begonia**, MediaTek Helio G90T / MT6785) on
 This tree is built in CI; the following still need a physical begonia tester:
 
 - Actual WMT firmware load, `wlan0` creation, scan/association/DHCP and the
-  official OrangeFox Wi-Fi UI on Android 16.
-- Runtime behaviour of the private mount namespaces on the device.
+  official OrangeFox Wi-Fi UI on Android 16. A physical test of the
+  20261230 release `-5` reached the supplicant start step (WMT loader,
+  launcher, assistant and `wlan0` all succeeded), but the control socket
+  never appeared and the 240 s `wpa_cli` wrapper wait froze the UI. The
+  `wifi:wifi` socket ownership, unset `ctrl_interface_group`, 5 s bounded
+  wrapper and child-process diagnostics above address that failure and have
+  not themselves been tested on hardware yet.
+- Runtime behaviour of the private mount namespaces on the device. The new
+  diagnostics log `/tmp` mountinfo for both the service namespace and the
+  main namespace so any remaining visibility issue can be identified.
 - Decryption/FBE on Android 16 with real encrypted data. The build includes
   the vold FBE v1/v2 patches (see [Decryption](#decryption-fbe-v1-and-v2)),
   but password/keymaster unlock still needs a physical tester. A physical
@@ -46,6 +54,13 @@ This tree is built in CI; the following still need a physical begonia tester:
   FBE v1 `/vendor/etc/fstab.mt6785` and logged `Unable to parse vendor
   fstab`; the `GetFstabPath()` fallback patch above addresses that lookup,
   but a fresh physical unlock test is required.
+
+A physical test of OrangeFox release `-5` also confirmed that Wi-Fi
+bring-up is a pure userspace/freeze issue: `wifi-start.log` reached the
+supplicant start line after successful WMT bring-up, the GUI blocked on
+`g_supp_mutex`, and `dmesg` showed no kernel panic, oops or watchdog reset
+before the user force-rebooted. `last_kmsg`/`pstore` in that log set came
+from an older unrelated boot.
 
 ## Branches
 
@@ -71,8 +86,12 @@ Everything Wi-Fi needs is packed into the recovery ramdisk:
   inside the ramdisk after the ROM vendor mount is detached.
 - `/system/etc/wifi/wpa_supplicant.conf` and
   `/vendor/etc/wifi/wpa_supplicant.conf` — identical configs using
-  `ctrl_interface=/tmp/recovery/sockets`, `ctrl_interface_group=wifi`,
-  `ap_scan=1`, `pmf=1`, `sae_pwe=2`, `p2p_disabled=1`.
+  `ctrl_interface=/tmp/recovery/sockets`, `ap_scan=1`, `pmf=1`, `sae_pwe=2`,
+  `p2p_disabled=1`. `ctrl_interface_group` is intentionally **unset**: AOSP 16
+  `wpa_supplicant` drops to uid 1010 with only `CAP_NET_ADMIN|CAP_NET_RAW`
+  before `lchown()`-ing its control directory/socket, so a configured group
+  makes startup abort with `EPERM` unless the directory is already owned by
+  uid 1010.
 - `wpa_supplicant`/`wpa_cli`/`dhcpdbg` and their libraries are supplied by
   the official OrangeFox WLAN block from `fox_16.0_wifidev`, built from
   AOSP 16 `external/wpa_supplicant_8` and `system/core/libnetutils`.
@@ -98,9 +117,9 @@ init's full capability set is retained):
 4. `nvdata` is optionally mounted **read-only** at `/mnt/vendor/nvdata` for
    `wlan_assistant` calibration; missing/failed `nvdata` only logs a warning.
 5. `/tmp/recovery` and `/tmp/recovery/sockets` are re-created as
-   `root:wifi` mode `0770` before supplicant exec and by the `wpa_cli`
-   wrapper, because AOSP 16 `wpa_supplicant`/`wpa_cli` drop to uid/gid 1010
-   after startup while recovery init uses `umask(077)`.
+   `wifi:wifi` (`1010:1010`) mode `0770` before supplicant exec and by the
+   `wpa_cli` wrapper, because AOSP 16 `wpa_supplicant`/`wpa_cli` drop to
+   uid/gid 1010 after startup while recovery init uses `umask(077)`.
 
 Bring-up in `wifi-start.sh` (service `wpa_supplicant`):
 
@@ -111,19 +130,41 @@ Bring-up in `wifi-start.sh` (service `wpa_supplicant`):
   namespaces.
 - Powers on Wi-Fi by writing `1` to `/dev/wmtWifi`, waits for `wlan0`
   (restarting `wlan-assistant` once if needed), brings `wlan0` up and then
-  `exec`s `/system/bin/wpa_supplicant -Dnl80211 -i wlan0 -O/tmp/recovery/sockets -c /system/etc/wifi/wpa_supplicant.conf`.
+  starts `/system/bin/wpa_supplicant -Dnl80211 -i wlan0 -O/tmp/recovery/sockets -c /system/etc/wifi/wpa_supplicant.conf`
+  as a child instead of `exec`-ing it.
+- Polls up to 20 s for `/tmp/recovery/sockets/wlan0` while checking the child
+  through `/proc/<pid>/stat`, logs the socket, ownership and service state,
+  traps `TERM`/`INT` to stop the child, and records the supplicant exit
+  status. If the socket never appears, it also logs socket-directory and
+  `/tmp` mountinfo from both this service namespace and the main namespace
+  (`/proc/1/mountinfo`), `ps`, properties and `dmesg` so the next test can
+  distinguish an aborted supplicant from a namespace visibility problem.
 - Re-enabling Wi-Fi after a stop uses a fast path when `/tmp/recovery/.wmt-ready`
   and `/sys/class/net/wlan0` still exist.
 
 The `wpa_cli` wrapper (`begonia-wpa-cli.sh`, installed as
-`/system/bin/wpa_cli` with the real binary at `wpa_cli.real`) waits for the
-control socket while bring-up is active and injects `-s /tmp/recovery/sockets`
-so the unprivileged client socket is created in a wifi-writable directory.
+`/system/bin/wpa_cli` with the real binary at `wpa_cli.real`) waits at most
+5 s (20 × 0.25 s) for the control socket while bring-up is active instead of
+the previous 240 s loop that could hold OrangeFox's `g_supp_mutex` and freeze
+the GUI. It injects `-s /tmp/recovery/sockets` so the unprivileged client
+socket is created in a wifi-writable directory, wraps the real client in
+`timeout 5`, and writes diagnostics to `/tmp/recovery/wpa-cli.log`.
 The `dhcptool` wrapper (`begonia-dhcptool.sh`) runs `dhcpdbg` and exports
 `net.<iface>.ipaddress`, `.gateway`, `.dns1` and writes `/etc/resolv.conf`.
 Recovery's `/etc` is a symlink to `/system/etc`; if a real ROM `/system`
 mount is read-only, the `/etc/resolv.conf` write fails as a local warning
 while the `net.*` properties are still set.
+
+### A-only slot configuration
+
+begonia has no A/B slots. `device.mk` keeps
+`PRODUCT_USE_DYNAMIC_PARTITIONS := true` for the retrofitted A-only `super`
+layout, while `BoardConfig.mk` sets `AB_OTA_UPDATER := false` explicitly so
+the build emits `ro.build.ab_update=false` together with
+`ro.boot.dynamic_partitions=true`. Without the explicit false, the Android 16
+build system defaults `AB_OTA_UPDATER` to `true` and OrangeFox shows A/B slot
+controls on an A-only device. CI verifies both properties in the generated
+`recovery/root/prop.default`.
 
 ### Logs for Wi-Fi debugging
 
@@ -131,10 +172,12 @@ On the device (recovery terminal or `adb shell`):
 
 ```sh
 cat /tmp/wifi-start.log
+cat /tmp/recovery/wpa-cli.log
 cat /tmp/wifi-wmt_launcher.log
 cat /tmp/wifi-wlan_assistant.log
 cat /tmp/recovery/wmt-loader.log
 cat /tmp/dhcptool.log
+ls -la /tmp/recovery/sockets
 getprop | grep -Ei 'connsys|wmt|wlan|net\.wlan'
 getprop init.svc.wpa_supplicant
 getprop init.svc.wmt-launcher
