@@ -20,9 +20,9 @@ OF_PATCH_AVB20 := 1
 # Allow TWRP to use the installed ROM's vendor fstab for /data and /metadata
 # when it is available, because that fstab describes the crypto layout used
 # by the installed ROM. The /data and /metadata lines in recovery.fstab are
-# only a fallback. No vold patch or additional.fstab override is included in
-# this tree; legacy FBE v1 handling on Android 16 vold is unresolved and must
-# be validated on-device.
+# only a fallback. The build workflow applies scripts/patch_vold_dynamic_fbe.py
+# to system/vold so vold reads /etc/additional.fstab and the actual /data/misc
+# policy, supporting both FBE v1 and FBE v2 (metadata/wrapped-key aware).
 #
 # The vendor tree provides keymaster 4.0 (beanpod). This is only the fallback:
 # OrangeFox still uses the installed ROM's version when it can detect one.

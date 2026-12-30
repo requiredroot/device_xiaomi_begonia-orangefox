@@ -141,9 +141,10 @@ TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
 TW_INCLUDE_FBE_METADATA_DECRYPT := true
 # fscrypt policy used by TWRP/libtar for encrypted tar backups. This is not a
-# runtime decryption selector; decryption still depends on the ROM's crypto
-# layout and the vold/FBE support in this Android 16 recovery (no vold patch
-# is included in this tree). Keep 1 for legacy begonia data compatibility.
+# runtime decryption selector: the build workflow patches system/vold to use
+# the installed ROM's /etc/additional.fstab and the real /data/misc policy,
+# handling both FBE v1 and FBE v2 (see scripts/patch_vold_dynamic_fbe.py).
+# Keep 1 for legacy begonia data compatibility.
 TW_USE_FSCRYPT_POLICY := 1
 
 # EROFS

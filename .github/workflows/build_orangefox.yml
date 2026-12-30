@@ -376,6 +376,28 @@ jobs:
             echo "DEVICE_COMMIT_MSG=${DEVICE_COMMIT_MSG}"
           } >> "${GITHUB_ENV}"
 
+      - name: 🔐 Patch vold for runtime FBE v1/v2 decryption
+        run: |
+          set -euo pipefail
+          cd "${FOX_DIR}"
+          FSCRYPT="system/vold/FsCrypt.cpp"
+          SCRIPT="${GITHUB_WORKSPACE}/_repo/scripts/patch_vold_dynamic_fbe.py"
+          if [ ! -f "${FSCRYPT}" ]; then
+            echo "::error::${FSCRYPT} is missing; cannot patch FBE decryption"
+            exit 1
+          fi
+          test -f "${SCRIPT}"
+          python3 "${SCRIPT}" "${FSCRYPT}"
+
+          # Fail the build if any part of the FBE v1/v2 patch is missing.
+          grep -q 'Recovery mounts /data before vold starts' "${FSCRYPT}"
+          grep -q 'FBE: using installed ROM fstab /etc/additional.fstab' "${FSCRYPT}"
+          grep -q 'FBE: installed /data policy is v' "${FSCRYPT}"
+          grep -q 's_data_options.use_hw_wrapped_key = entry->fs_mgr_flags.wrapped_key;' "${FSCRYPT}"
+          grep -q 'if (retry && s_data_options.version != 1)' "${FSCRYPT}"
+          echo "--- vold FBE v1/v2 patch ---"
+          grep -n 'using installed ROM fstab\|installed /data policy is v\|Trying %s wrappedkey\|prepare_dir("/data/misc"' "${FSCRYPT}"
+
       - name: 🔨 Build OrangeFox Recovery
         run: |
           set -euo pipefail

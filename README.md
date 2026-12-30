@@ -39,11 +39,9 @@ This tree is built in CI; the following still need a physical begonia tester:
 - Actual WMT firmware load, `wlan0` creation, scan/association/DHCP and the
   official OrangeFox Wi-Fi UI on Android 16.
 - Runtime behaviour of the private mount namespaces on the device.
-- Decryption/FBE on Android 16. **No vold patch or `additional.fstab`
-  override is included in this tree.** The recovery fstab has a modern FBE v2
-  fallback and TWRP prefers the installed ROM's vendor fstab, but legacy FBE
-  v1/v2 and dynamic/non-dynamic ROM decryption with Android 16 vold remain
-  unresolved and must be validated on-device.
+- Decryption/FBE on Android 16 with real encrypted data. The build includes
+  the vold FBE v1/v2 patches (see [Decryption](#decryption-fbe-v1-and-v2)),
+  but password/keymaster unlock still needs a physical tester.
 
 ## Branches
 
@@ -158,8 +156,11 @@ The workflow:
    `bootable/recovery` to the `fox_16.0_wifidev` branch.
 2. Reuses the checked-out device repository when the requested device tree
    URL/branch matches the workflow run, and clones it otherwise.
-3. Builds `recoveryimage` with `OF_ENABLE_WLAN=1`.
-4. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
+3. Applies `scripts/patch_vold_dynamic_fbe.py` to `system/vold/FsCrypt.cpp`
+   so recovery vold supports runtime FBE v1/v2 decryption and creates the
+   missing `/data/misc/vold` parents in recovery.
+4. Builds `recoveryimage` with `OF_ENABLE_WLAN=1`.
+5. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
    named `begonia-16.0-wifi-<date>` (or `-<run_number>` on collisions).
 
 ## Manual build
@@ -212,6 +213,39 @@ fastboot flash recovery OrangeFox-R12.0-Unofficial-begonia.img
 - After testing, capture the logs listed above before rebooting so any WLAN
   bring-up issue can be diagnosed.
 
+## Decryption (FBE v1 and v2)
+
+The recovery no longer relies on one hard-coded FBE generation:
+
+1. TWRP parses the installed ROM's `/vendor/etc/fstab.<hardware>` for `/data`
+   and `/metadata` and copies it to `/etc/additional.fstab`. That ROM-side
+   fstab is the authoritative source for the policy version, metadata
+   encryption, key directory and wrapped-key flags; the lines in
+   `recovery.fstab` are only a fallback.
+2. The build workflow patches `system/vold/FsCrypt.cpp` via
+   `scripts/patch_vold_dynamic_fbe.py`:
+   - vold reads `/etc/additional.fstab` for the `/data` file encryption
+     options instead of only the recovery fallback fstab.
+   - vold inspects the policy actually installed on `/data/misc`. A v1 policy
+     is normalized to vold's version 1 and disables v2-only hardware-wrapped
+     keys and `IV_INO_LBLK_32`; v2 keeps the ROM's v2/metadata options.
+   - the detected policy version is cached for the session.
+   - vold creates `/data/misc` (01771 `system:misc`) and `/data/misc/vold`
+     (0700 `root:root`) before `fscrypt_init_user0()` prepares
+     `/data/misc/vold/user_keys`; recovery mounts `/data` without Android
+     init having created those parents.
+   - the wrapped-key retry path updates `s_data_options` (not the unused
+     volume options) and is disabled for v1 policies.
+3. Metadata-encrypted ROMs use the same `/etc/additional.fstab` in
+   `MetadataCrypt` (`fscrypt_mount_metadata_encrypted`), supporting Android 16
+   FBE v2 ROMs with metadata and wrapped keys.
+
+This is the same runtime FBE v1/v2 design that is proven in the
+`methylphetamine` OrangeFox 12.1 build, ported to the Android 16 `fox_16.0`
+vold layout. A ROM's vendor fstab still has to describe its own crypto layout
+correctly; recovery cannot recover a key that neither keymaster nor the ROM
+metadata provides.
+
 ## Known limitations
 
 - The WLAN hardware flow (WMT loader/launcher, `/dev/wmtWifi`, `wlan0`,
@@ -220,9 +254,8 @@ fastboot flash recovery OrangeFox-R12.0-Unofficial-begonia.img
 - The prebuilt kernel is inherited from the existing begonia tree. If the
   Android 16 `wpa_supplicant`/nl80211 or WuXing90 WMT binaries are
   incompatible with it, a matching newer kernel/firmware set will be needed.
-- Decryption on dynamic and non-dynamic ROMs with FBE v1/v2 is unresolved on
-  Android 16 (no vold patch or additional.fstab override is shipped); see
-  `BoardConfig.mk`, `fox_begonia.mk` and `recovery.fstab` comments.
+- Decryption logic is built and verified at build time, but password/keymaster
+  unlock on both FBE v1 and FBE v2 data still needs a physical begonia tester.
 - `/etc/resolv.conf` cannot be written if `/system` is mounted read-only on
   the real system partition; `net.*` DNS properties still work.
 - `external/curl` is not shipped, so `cacert.pem`/`CURL_CA_BUNDLE` are not
