@@ -96,6 +96,12 @@ BOARD_SUPER_PARTITION_GROUPS := xiaomi_dynamic_partitions
 BOARD_XIAOMI_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_SIZE) - 4194304 )
 BOARD_XIAOMI_DYNAMIC_PARTITIONS_PARTITION_LIST := odm product system system_ext vendor
 
+# begonia is A-only: it has no A/B slots, even though dynamic partitions are
+# enabled for the retrofitted super layout above.  Keep AB_OTA_UPDATER false
+# explicitly so recovery emits ro.build.ab_update=false and OrangeFox does not
+# advertise or expose slot controls.
+AB_OTA_UPDATER := false
+
 # Kernel
 # Linux 7.4 prebuilt payload: gzip(bootstub + Image 7.4 + product-tree begonia
 # DTB). See docs/KERNEL.md and scripts/verify_prebuilt_kernel.py. The vendor

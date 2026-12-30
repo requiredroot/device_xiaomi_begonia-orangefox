@@ -207,5 +207,90 @@ fi
 rm -f "${WIFI_CTRL_DIR}/${WIFI_IFACE}"
 touch "${WIFI_READY_MARKER}"
 
+supplicant_running() {
+    _supp_pid="$1"
+    [ -r "/proc/${_supp_pid}/stat" ] || return 1
+    _supp_state="$(/system/bin/awk '{print $3}' "/proc/${_supp_pid}/stat" 2>/dev/null)"
+    [ -n "${_supp_state}" ] && [ "${_supp_state}" != "Z" ] && [ "${_supp_state}" != "X" ]
+}
+
+log_supplicant_diagnostics() {
+    _diag_pid="$1"
+    log "--- wpa_supplicant diagnostics ---"
+    log "init.svc.wpa_supplicant=$(getprop init.svc.wpa_supplicant 2>/dev/null)"
+    log "sys.fox.wlan.up=$(getprop sys.fox.wlan.up 2>/dev/null)"
+    log "init.svc.wmt-launcher=$(getprop init.svc.wmt-launcher 2>/dev/null)"
+    log "init.svc.wlan-assistant=$(getprop init.svc.wlan-assistant 2>/dev/null)"
+    log "vendor.connsys.driver.ready=$(getprop vendor.connsys.driver.ready 2>/dev/null)"
+    if [ -n "${_diag_pid}" ] && [ -r "/proc/${_diag_pid}/stat" ]; then
+        log "wpa_supplicant pid=${_diag_pid} stat=$(cat "/proc/${_diag_pid}/stat" 2>/dev/null)"
+    else
+        log "wpa_supplicant pid=${_diag_pid:-unknown} not present"
+    fi
+    log "--- socket directory ---"
+    ls -ld /tmp /tmp/recovery "${WIFI_CTRL_DIR}" 2>&1 || true
+    ls -la "${WIFI_CTRL_DIR}" 2>&1 || true
+    log "--- /tmp mounts (service namespace) ---"
+    grep -E ' /tmp( |/) ' /proc/self/mountinfo 2>/dev/null || true
+    log "--- /tmp mounts (main namespace, pid 1) ---"
+    grep -E ' /tmp( |/) ' /proc/1/mountinfo 2>/dev/null || true
+    log "--- WLAN processes ---"
+    ps -A 2>/dev/null | grep -E 'wpa_supplicant|wmt_launcher|wlan_assistant' || true
+    log "--- dmesg tail ---"
+    dmesg 2>/dev/null | tail -n 80
+}
+
+SUPP_PID=""
+supplicant_stop() {
+    log "received termination signal; stopping wpa_supplicant"
+    if [ -n "${SUPP_PID}" ] && supplicant_running "${SUPP_PID}"; then
+        kill -TERM "${SUPP_PID}" 2>/dev/null || true
+        wait "${SUPP_PID}" 2>/dev/null
+    fi
+    exit 0
+}
+trap supplicant_stop TERM INT
+
 log "starting wpa_supplicant on ${WIFI_IFACE}"
-exec /system/bin/wpa_supplicant -Dnl80211 -i "${WIFI_IFACE}" -O"${WIFI_CTRL_DIR}" -c "${WIFI_CONF}"
+/system/bin/wpa_supplicant -Dnl80211 -i "${WIFI_IFACE}" -O"${WIFI_CTRL_DIR}" -c "${WIFI_CONF}" &
+SUPP_PID=$!
+log "wpa_supplicant started as pid ${SUPP_PID}"
+
+socket_ready=0
+socket_tries=0
+while [ "${socket_tries}" -lt 80 ]; do
+    if [ -S "${WIFI_CTRL_DIR}/${WIFI_IFACE}" ]; then
+        socket_ready=1
+        break
+    fi
+    if ! supplicant_running "${SUPP_PID}"; then
+        break
+    fi
+    socket_tries=$((socket_tries + 1))
+    sleep 0.25
+done
+
+if [ "${socket_ready}" -eq 1 ]; then
+    log "control socket ready after ${socket_tries} polls: ${WIFI_CTRL_DIR}/${WIFI_IFACE}"
+    ls -l "${WIFI_CTRL_DIR}/${WIFI_IFACE}" 2>&1 || true
+else
+    log "ERROR: control socket ${WIFI_CTRL_DIR}/${WIFI_IFACE} not ready after ${socket_tries} polls"
+    log_supplicant_diagnostics "${SUPP_PID}"
+fi
+
+while supplicant_running "${SUPP_PID}"; do
+    sleep 0.5
+    if [ "${socket_ready}" -eq 0 ] && [ -S "${WIFI_CTRL_DIR}/${WIFI_IFACE}" ]; then
+        socket_ready=1
+        log "control socket appeared later: ${WIFI_CTRL_DIR}/${WIFI_IFACE}"
+        ls -l "${WIFI_CTRL_DIR}/${WIFI_IFACE}" 2>&1 || true
+    fi
+done
+
+wait "${SUPP_PID}"
+supp_rc=$?
+log "wpa_supplicant exited with status ${supp_rc}"
+if [ "${socket_ready}" -ne 1 ]; then
+    log "control socket was never created"
+fi
+exit "${supp_rc}"

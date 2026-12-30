@@ -620,6 +620,42 @@ jobs:
             "${BUILD_CMD}" -j"${JOBS}" adbd "${BUILD_TARGET}image"
           fi
 
+      - name: 🔎 Verify A-only property and WLAN ramdisk
+        run: |
+          set -euo pipefail
+          ROOT="${FOX_DIR}/out/target/product/${DEVICE_NAME}/recovery/root"
+          PROPS="${ROOT}/prop.default"
+          test -f "${PROPS}"
+          grep -qx 'ro.build.ab_update=false' "${PROPS}"
+          grep -qx 'ro.boot.dynamic_partitions=true' "${PROPS}"
+          echo "A-only props: $(grep -E '^(ro\.build\.ab_update|ro\.boot\.dynamic_partitions)=' "${PROPS}" | tr '\n' ' ')"
+          for f in \
+            system/bin/wifi-start.sh \
+            system/bin/wifi-env.sh \
+            system/bin/wifi-ns.sh \
+            system/bin/wpa_cli \
+            system/bin/wpa_cli.real \
+            system/bin/wpa_supplicant \
+            system/bin/wmt_loader \
+            system/bin/wmt_launcher \
+            system/bin/wlan_assistant \
+            system/bin/dhcptool \
+            system/bin/dhcpdbg; do
+            test -x "${ROOT}/${f}"
+          done
+          for conf in \
+            system/etc/wifi/wpa_supplicant.conf \
+            vendor/etc/wifi/wpa_supplicant.conf; do
+            test -f "${ROOT}/${conf}"
+            grep -q '^ctrl_interface=/tmp/recovery/sockets$' "${ROOT}/${conf}"
+            if grep -Eq '^[[:space:]]*ctrl_interface_group=' "${ROOT}/${conf}"; then
+              echo "ERROR: ${conf} must not set ctrl_interface_group"
+              exit 1
+            fi
+          done
+          grep -q '/system/bin/timeout 5 /system/bin/wpa_cli.real' "${ROOT}/system/bin/wpa_cli"
+          echo "WLAN ramdisk verified"
+
       - name: 🌙 Verify packed OrangeFox Dark theme
         run: |
           set -euo pipefail
