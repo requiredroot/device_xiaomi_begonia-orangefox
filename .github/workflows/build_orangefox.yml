@@ -398,6 +398,18 @@ jobs:
           echo "--- vold FBE v1/v2 patch ---"
           grep -n 'using installed ROM fstab\|installed /data policy is v\|Trying %s wrappedkey\|prepare_dir("/data/misc"' "${FSCRYPT}"
 
+      - name: 🌙 Set OrangeFox Dark theme as default
+        run: |
+          set -euo pipefail
+          THEME_DIR="${FOX_DIR}/bootable/recovery/gui/theme/portrait_hdpi/themes"
+          test -f "${THEME_DIR}/styles/Dark.xml"
+          # Fresh installs load /twres/themes/style.xml.  Make the Dark style
+          # that file so OrangeFox starts in dark mode without requiring the
+          # user to open the theme workshop first.
+          cp -f "${THEME_DIR}/styles/Dark.xml" "${THEME_DIR}/style.xml"
+          grep -q 'name="theme_style" value="Dark"' "${THEME_DIR}/style.xml"
+          echo "OrangeFox default theme: $(grep -o 'name="theme_style" value="[^"]*"' "${THEME_DIR}/style.xml")"
+
       - name: 🔨 Build OrangeFox Recovery
         run: |
           set -euo pipefail
@@ -578,6 +590,14 @@ jobs:
           else
             "${BUILD_CMD}" -j"${JOBS}" adbd "${BUILD_TARGET}image"
           fi
+
+      - name: 🌙 Verify packed OrangeFox Dark theme
+        run: |
+          set -euo pipefail
+          THEME="${FOX_DIR}/out/target/product/${DEVICE_NAME}/recovery/root/twres/themes/style.xml"
+          test -f "${THEME}"
+          grep -q 'name="theme_style" value="Dark"' "${THEME}"
+          echo "Packed OrangeFox default theme: $(grep -o 'name="theme_style" value="[^"]*"' "${THEME}")"
 
       - name: 📊 Show ccache statistics
         if: always() && env.USE_CCACHE == 'true'
