@@ -26,8 +26,14 @@ Note 8 Pro (codenamed **begonia**, MediaTek Helio G90T / MT6785) on
 - Mount isolation: the Wi-Fi helpers and supplicant run in private mount
   namespaces. Wi-Fi never mounts or modifies `/system`, `/vendor`, `/product`,
   `/system_ext`, `/odm` or `/data` in recovery's main namespace.
-- Kernel: prebuilt MT6785 4.14 `Image.gz` with MediaTek CONSYS/WMT/WLAN
-  drivers built in, plus prebuilt DTB and DTBO.
+- Kernel: prebuilt Linux 7.4 (`7.4.0-begonia+`) packed as
+  bootstub + ARM64 Image + product-tree begonia DTB in `prebuilt/Image.gz`,
+  with MediaTek CONSYS/WMT/WLAN drivers built in (see
+  [`docs/KERNEL.md`](docs/KERNEL.md)). The vendor DTB and DTBO remain the
+  external boot sections (`prebuilt/dtb/mtk.dtb`, `prebuilt/dtbo.img`).
+- Ramdisk compression: LZMA (`OF_USE_LZMA_COMPRESSION := 1`), supported by
+  the 7.4 kernel's `CONFIG_RD_LZMA=y`, keeping the recovery image within the
+  64 MiB partition budget.
 - Partition layout: one recovery image for both non-dynamic (physical
   `system`/`vendor`) and dynamic (`super`/logical) begonia layouts; see
   `recovery/root/system/etc/recovery.fstab`.
@@ -44,14 +50,18 @@ This tree is built in CI; the following still need a physical begonia tester:
   but password/keymaster unlock still needs a physical tester. A physical
   report on the 20261230 build found that recovery never loaded the ROM's
   FBE v1 `/vendor/etc/fstab.mt6785` and logged `Unable to parse vendor
-  fstab`; the `GetFstabPath()` fallback patch above addresses that lookup,
-  but a fresh physical unlock test is required.
+  fstab`; the `GetFstabPath()` fallback patch addresses that lookup, but a
+  fresh physical unlock test is required.
+- Linux 7.4 kernel in recovery: the payload is statically verified in CI,
+  and the user-reported Android boot is not a replacement for a physical
+  OrangeFox test (boot, display, touch, USB/adb, Wi-Fi, FBE v1/v2 unlock).
 
 ## Branches
 
 | Branch | Notes |
 | --- | --- |
-| `fox_16.0_wifi` | Active branch. Android 16 `fox_16.0` + official WLAN (`fox_16.0_wifidev`). |
+| `kernel-7.4` | Active branch. Android 16 `fox_16.0` + official WLAN (`fox_16.0_wifidev`) + packed Linux 7.4 kernel payload and LZMA ramdisk. |
+| `fox_16.0_wifi` | Previous branch. Same OrangeFox/WLAN/FBE/fstab fixes with the 4.14 prebuilt kernel and gzip ramdisk. |
 
 The old Android 12 based branches (`twrp-12.1`, `unified`, `wifi-browser`,
 `foxwifi`/FoxWeb/Links2/`foxadb` and bundled `curl`/CA files) are retired.
@@ -150,7 +160,7 @@ logcat -d -v brief | tail -n 300
 The workflow is `.github/workflows/build_orangefox.yml` in this repository. It
 runs monthly (`schedule`) and can be triggered manually with
 `workflow_dispatch`. Defaults target `fox_16.0` + official WLAN, device tree
-`requiredroot/device_xiaomi_begonia-orangefox` branch `fox_16.0_wifi`,
+`requiredroot/device_xiaomi_begonia-orangefox` branch `kernel-7.4`,
 device path `device/xiaomi/begonia`, `BUILD_TARGET=recovery`.
 
 The workflow:
@@ -160,16 +170,19 @@ The workflow:
    `bootable/recovery` to the `fox_16.0_wifidev` branch.
 2. Reuses the checked-out device repository when the requested device tree
    URL/branch matches the workflow run, and clones it otherwise.
-3. Applies `scripts/patch_vold_dynamic_fbe.py` to `system/vold/FsCrypt.cpp`
+3. Verifies the packed Linux 7.4 kernel payload with
+   `scripts/verify_prebuilt_kernel.py` (size/SHA-256, bootstub, ARM64 Image
+   header/banner, required strings, embedded product DTB and bootargs).
+4. Applies `scripts/patch_vold_dynamic_fbe.py` to `system/vold/FsCrypt.cpp`
    so recovery vold supports runtime FBE v1/v2 decryption and creates the
    missing `/data/misc/vold` parents in recovery.
-4. Applies `scripts/patch_recovery_fstab_lookup.py` to
+5. Applies `scripts/patch_recovery_fstab_lookup.py` to
    `bootable/recovery/twrp-functions.cpp` so recovery finds the installed
    ROM's `/vendor/etc/fstab.<hardware>` even when `androidboot.hardware` and
    the `ro.boot.*` properties are absent (begonia exposes `ro.hardware=mt6785`
    and `ro.mediatek.platform=MT6785` instead).
-5. Builds `recoveryimage` with `OF_ENABLE_WLAN=1`.
-6. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
+6. Builds `recoveryimage` with `OF_ENABLE_WLAN=1` and the LZMA ramdisk.
+7. Publishes the image and OrangeFox zip (plus checksums) to a GitHub Release
    named `begonia-16.0-wifi-<date>` (or `-<run_number>` on collisions).
 
 ## Manual build
@@ -182,7 +195,7 @@ cp /path/to/begonia/fox_16.0_wifi.xml .repo/local_manifests/
 repo sync -c --no-clone-bundle --no-tags -j"$(nproc --all)"
 rm -rf .repo
 
-git clone -b fox_16.0_wifi \
+git clone -b kernel-7.4 \
     https://github.com/requiredroot/device_xiaomi_begonia-orangefox.git \
     device/xiaomi/begonia
 
@@ -199,8 +212,10 @@ The CI workflow tries the Android 16 lunch suffixes `bp2a-eng`, `bp3a-eng`,
 `bp4a-eng`, `bp1a-eng`, `trunk_staging-eng` and `eng` automatically; use the
 same suffix locally that `lunch` offers. The device tree expects
 `fox_16.0_wifi.xml` to have switched `bootable/recovery` to
-`fox_16.0_wifidev`; `OF_USE_LZMA_COMPRESSION` must stay disabled because the
-prebuilt kernel only has gzip initramfs decompression support.
+`fox_16.0_wifidev`. `OF_USE_LZMA_COMPRESSION := 1` is enabled in
+`fox_begonia.mk`; the Linux 7.4 kernel has `CONFIG_RD_LZMA=y`. Run
+`python3 scripts/verify_prebuilt_kernel.py prebuilt/Image.gz` after changing
+the prebuilt payload.
 
 Outputs are under `out/target/product/begonia/` (for example
 `OrangeFox-R12.0-Unofficial-begonia.img`, `OrangeFox-R12.0-Unofficial-begonia.zip`
@@ -265,9 +280,11 @@ metadata provides.
 - The WLAN hardware flow (WMT loader/launcher, `/dev/wmtWifi`, `wlan0`,
   nl80211, firmware compatibility) and the network namespace logic have not
   yet been exercised on a real begonia.
-- The prebuilt kernel is inherited from the existing begonia tree. If the
-  Android 16 `wpa_supplicant`/nl80211 or WuXing90 WMT binaries are
-  incompatible with it, a matching newer kernel/firmware set will be needed.
+- The Linux 7.4 kernel payload is statically verified in CI but not yet
+  tested in OrangeFox on a physical begonia; the user-reported Android boot
+  does not cover recovery display/touch/WLAN/FBE behaviour. The kernel source
+  repository is private with Actions blocked by billing, so the binary cannot
+  be rebuilt in this public workflow yet.
 - Decryption logic is built and verified at build time, but password/keymaster
   unlock on both FBE v1 and FBE v2 data still needs a physical begonia tester.
 - `/etc/resolv.conf` cannot be written if `/system` is mounted read-only on

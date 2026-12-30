@@ -31,7 +31,7 @@ on:
       DEVICE_TREE_BRANCH:
         description: 'OrangeFox device tree branch'
         required: true
-        default: 'fox_16.0_wifi'
+        default: 'kernel-7.4'
         type: string
       DEVICE_PATH:
         description: 'Target path for the device tree (e.g. device/xiaomi/begonia)'
@@ -60,7 +60,7 @@ env:
   DEFAULT_MANIFEST_BRANCH: '16.0'
   DEFAULT_ENABLE_WIFI: 'true'
   DEFAULT_DEVICE_TREE: 'https://github.com/requiredroot/device_xiaomi_begonia-orangefox'
-  DEFAULT_DEVICE_TREE_BRANCH: 'fox_16.0_wifi'
+  DEFAULT_DEVICE_TREE_BRANCH: 'kernel-7.4'
   DEFAULT_DEVICE_PATH: 'device/xiaomi/begonia'
   DEFAULT_DEVICE_NAME: 'begonia'
   DEFAULT_BUILD_TARGET: 'recovery'
@@ -375,6 +375,14 @@ jobs:
             echo "DEVICE_COMMIT_SHORT=${DEVICE_COMMIT_SHORT}"
             echo "DEVICE_COMMIT_MSG=${DEVICE_COMMIT_MSG}"
           } >> "${GITHUB_ENV}"
+
+      - name: 🔎 Verify prebuilt Linux 7.4 kernel payload
+        run: |
+          set -euo pipefail
+          cd "${FOX_DIR}"
+          SCRIPT="${GITHUB_WORKSPACE}/_repo/scripts/verify_prebuilt_kernel.py"
+          test -f "${SCRIPT}"
+          python3 "${SCRIPT}" "${DEVICE_PATH}/prebuilt/Image.gz"
 
       - name: 🔐 Patch vold for runtime FBE v1/v2 decryption
         run: |
@@ -721,6 +729,7 @@ jobs:
             echo "| **Manifest branch** | \`fox_${MANIFEST_BRANCH}\` |"
             echo "| **Recovery branch** | \`${RECOVERY_BRANCH}\` (\`${RECOVERY_COMMIT_SHORT}\`) |"
             echo "| **WiFi mode** | \`${WIFI_LABEL}\` |"
+            echo "| **Kernel** | Linux 7.4 prebuilt payload (bootstub + Image.gz + begonia product DTB), LZMA ramdisk |"
             echo "| **Build target / Lunch** | \`${BUILD_TARGET}image\` (\`${LUNCH_COMBO}\`) |"
             echo "| **Device tree** | ${DEVICE_TREE} (branch \`${DEVICE_TREE_BRANCH}\`, commit \`${DEVICE_COMMIT_SHORT}\`: ${DEVICE_COMMIT_MSG}) |"
             echo "| **Maintainer** | \`${OF_MAINTAINER}\` |"

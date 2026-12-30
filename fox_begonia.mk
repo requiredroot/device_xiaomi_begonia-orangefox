@@ -60,11 +60,12 @@ ifeq ($(FOX_BUILD_TYPE),Stable)
   OF_DONT_KEEP_LOG_HISTORY := 1
 endif
 
-# The prebuilt begonia kernel only has CONFIG_RD_GZIP=y. Its initramfs
-# decompressor has no LZMA/LZ4/XZ support, so an LZMA-compressed OrangeFox
-# ramdisk makes the bootloader hand the kernel an image it cannot unpack
-# (black screen / recovery bootloop). Keep the default gzip ramdisk.
-# OF_USE_LZMA_COMPRESSION := 1
+# Linux 7.4 begonia kernel has CONFIG_RD_LZMA=y (and CONFIG_RD_GZIP=y).
+# OrangeFox maps this to BOARD_RAMDISK_USE_LZMA := true. LZMA keeps the
+# recovery image within the 64 MiB partition budget alongside the 18 MiB
+# 7.4 kernel payload; the prebuilt payload is checked by
+# scripts/verify_prebuilt_kernel.py in CI.
+OF_USE_LZMA_COMPRESSION := 1
 OF_SPLASH_MAX_SIZE := 130
 
 # Use magiskboot for boot/recovery patching.

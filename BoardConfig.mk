@@ -97,6 +97,9 @@ BOARD_XIAOMI_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_SIZ
 BOARD_XIAOMI_DYNAMIC_PARTITIONS_PARTITION_LIST := odm product system system_ext vendor
 
 # Kernel
+# Linux 7.4 prebuilt payload: gzip(bootstub + Image 7.4 + product-tree begonia
+# DTB). See docs/KERNEL.md and scripts/verify_prebuilt_kernel.py. The vendor
+# DTB/DTBO sections stay external and are packed by mkbootimg below.
 BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,64N2 androidboot.selinux=permissive androidboot.usbconfigfs=true androidboot.init_fatal_reboot_target=bootloader
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image.gz
 BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/prebuilt/dtb
@@ -117,7 +120,7 @@ BOARD_MKBOOTIMG_ARGS += --dtb_offset $(BOARD_DTB_OFFSET)
 BOARD_MKBOOTIMG_ARGS += --header_version $(BOARD_BOOTIMG_HEADER_VERSION)
 
 # Kernel Binary
-TARGET_KERNEL_VERSION := 4.14
+TARGET_KERNEL_VERSION := 7.4
 LOCAL_KERNEL := $(DEVICE_PATH)/prebuilt/Image.gz
 PRODUCT_COPY_FILES += \
 	$(LOCAL_KERNEL):kernel
@@ -148,10 +151,11 @@ TW_INCLUDE_FBE_METADATA_DECRYPT := true
 TW_USE_FSCRYPT_POLICY := 1
 
 # EROFS
-# The prebuilt recovery kernel has CONFIG_EROFS_FS=y / CONFIG_EROFS_FS_ZIP=y,
-# TWRP's libblkid probes erofs superblocks, and recovery.fstab lists explicit
-# erofs + ext4 pairs for every read-only system/vendor partition. EROFS is
-# read-only, so no mkfs/fsck userspace tools are needed in recovery.
+# The Linux 7.4 prebuilt recovery kernel has CONFIG_EROFS_FS=y /
+# CONFIG_EROFS_FS_ZIP=y and CONFIG_RD_LZMA=y, TWRP's libblkid probes erofs
+# superblocks, and recovery.fstab lists explicit erofs + ext4 pairs for every
+# read-only system/vendor partition. EROFS is read-only, so no mkfs/fsck
+# userspace tools are needed in recovery.
 # Recovery
 TARGET_RECOVERY_PIXEL_FORMAT := RGBX_8888
 TARGET_RECOVERY_DEVICE_DIRS += $(DEVICE_PATH)
